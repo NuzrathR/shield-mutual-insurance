@@ -1,11 +1,10 @@
 package com.shieldmutual.damage_assessment_service.exception;
 
-/**
- * Thrown when a requested damage assessment record cannot be found.
- */
+import java.util.UUID;
+
 public class AssessmentNotFoundException extends RuntimeException {
 
-    public AssessmentNotFoundException(String message) {
-        super(message);
+    public AssessmentNotFoundException(UUID id) {
+        super("Damage assessment not found with ID: " + id);
     }
 }

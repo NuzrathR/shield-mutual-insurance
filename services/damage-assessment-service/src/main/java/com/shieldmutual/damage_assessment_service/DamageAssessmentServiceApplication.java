@@ -6,7 +6,7 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 @SpringBootApplication
 public class DamageAssessmentServiceApplication {
 
-    public static void main(String[] args) {
-        SpringApplication.run(DamageAssessmentServiceApplication.class, args);
-    }
+	public static void main(String[] args) {
+		SpringApplication.run(DamageAssessmentServiceApplication.class, args);
+	}
 }

@@ -1,66 +1,48 @@
 package com.shieldmutual.damage_assessment_service.entity;
 
-import jakarta.persistence.Column;
-import jakarta.persistence.Entity;
-import jakarta.persistence.GeneratedValue;
-import jakarta.persistence.GenerationType;
-import jakarta.persistence.Id;
-import jakarta.persistence.PrePersist;
-import jakarta.persistence.Table;
+import jakarta.persistence.*;
 import jakarta.validation.constraints.DecimalMin;
-import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
-
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.UUID;
 
-/**
- * JPA entity representing a vehicle damage assessment stored in {@code damage_assessments}.
- */
 @Entity
 @Table(name = "damage_assessments")
 public class DamageAssessment {
 
     @Id
     @GeneratedValue(strategy = GenerationType.UUID)
-    @Column(name = "id", updatable = false, nullable = false)
     private UUID id;
 
     @NotBlank(message = "Claim ID is required")
-    @Size(max = 100, message = "Claim ID must not exceed 100 characters")
-    @Column(name = "claim_id", nullable = false, length = 100)
+    @Column(nullable = false)
     private String claimId;
 
     @NotBlank(message = "Image ID is required")
-    @Size(max = 255, message = "Image ID must not exceed 255 characters")
-    @Column(name = "image_id", nullable = false, length = 255)
+    @Column(nullable = false)
     private String imageId;
 
     @NotBlank(message = "Damage description is required")
-    @Size(max = 2000, message = "Damage description must not exceed 2000 characters")
-    @Column(name = "damage_description", nullable = false, length = 2000)
+    @Size(max = 1000, message = "Damage description must not exceed 1000 characters")
+    @Column(nullable = false, length = 1000)
     private String damageDescription;
 
     @NotBlank(message = "Damage severity is required")
-    @Size(max = 30, message = "Damage severity must not exceed 30 characters")
-    @Column(name = "damage_severity", nullable = false, length = 30)
+    @Column(nullable = false)
     private String damageSeverity;
 
     @NotNull(message = "Estimated cost is required")
-    @DecimalMin(value = "0.00", message = "Estimated cost must be zero or greater")
-    @Digits(integer = 10, fraction = 2, message = "Estimated cost must have up to 10 integer digits and 2 decimal places")
-    @Column(name = "estimated_cost", nullable = false, precision = 12, scale = 2)
+    @DecimalMin(value = "0.0", inclusive = true, message = "Estimated cost must be non-negative")
+    @Column(nullable = false, precision = 12, scale = 2)
     private BigDecimal estimatedCost;
 
-    @NotBlank(message = "Assessment status is required")
-    @Size(max = 30, message = "Assessment status must not exceed 30 characters")
-    @Column(name = "assessment_status", nullable = false, length = 30)
+    @Column(nullable = false)
     private String assessmentStatus;
 
-    @Column(name = "assessed_at", nullable = false)
+    @Column(nullable = false, updatable = false)
     private LocalDateTime assessedAt;
 
     public DamageAssessment() {
@@ -72,7 +54,7 @@ public class DamageAssessment {
             this.assessedAt = LocalDateTime.now();
         }
         if (this.assessmentStatus == null || this.assessmentStatus.isBlank()) {
-            this.assessmentStatus = AssessmentStatus.PENDING.name();
+            this.assessmentStatus = "PENDING";
         }
     }
 

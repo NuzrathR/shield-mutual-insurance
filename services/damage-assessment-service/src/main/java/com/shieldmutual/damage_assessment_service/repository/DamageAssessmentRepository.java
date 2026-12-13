@@ -7,9 +7,6 @@ import org.springframework.stereotype.Repository;
 import java.util.List;
 import java.util.UUID;
 
-/**
- * Spring Data JPA repository for {@link DamageAssessment} records.
- */
 @Repository
 public interface DamageAssessmentRepository extends JpaRepository<DamageAssessment, UUID> {
 

@@ -1,44 +1,47 @@
 package com.shieldmutual.damage_assessment_service.service;
 
-import com.shieldmutual.damage_assessment_service.dto.AssessmentStatusUpdateRequest;
-import com.shieldmutual.damage_assessment_service.dto.DamageAssessmentRequest;
+import com.shieldmutual.damage_assessment_service.dto.CreateAssessmentRequest;
 import com.shieldmutual.damage_assessment_service.dto.DamageAssessmentResponse;
-import com.shieldmutual.damage_assessment_service.entity.AssessmentStatus;
+import com.shieldmutual.damage_assessment_service.dto.UpdateAssessmentRequest;
+import com.shieldmutual.damage_assessment_service.dto.UpdateAssessmentStatusRequest;
 import com.shieldmutual.damage_assessment_service.entity.DamageAssessment;
-import com.shieldmutual.damage_assessment_service.entity.DamageSeverity;
 import com.shieldmutual.damage_assessment_service.exception.AssessmentNotFoundException;
-import com.shieldmutual.damage_assessment_service.exception.InvalidAssessmentDataException;
 import com.shieldmutual.damage_assessment_service.repository.DamageAssessmentRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
 
-/**
- * Business logic for creating, querying, updating, and deleting damage assessments.
- */
 @Service
 @Transactional
 public class DamageAssessmentService {
 
-    private final DamageAssessmentRepository damageAssessmentRepository;
+    private final DamageAssessmentRepository repository;
 
-    public DamageAssessmentService(DamageAssessmentRepository damageAssessmentRepository) {
-        this.damageAssessmentRepository = damageAssessmentRepository;
+    public DamageAssessmentService(DamageAssessmentRepository repository) {
+        this.repository = repository;
     }
 
-    public DamageAssessmentResponse createAssessment(DamageAssessmentRequest request) {
+    public DamageAssessmentResponse createAssessment(CreateAssessmentRequest request) {
         DamageAssessment assessment = new DamageAssessment();
-        applyRequestFields(assessment, request, true);
-        DamageAssessment saved = damageAssessmentRepository.save(assessment);
+        assessment.setClaimId(request.getClaimId().trim());
+        assessment.setImageId(request.getImageId().trim());
+        assessment.setDamageDescription(request.getDamageDescription().trim());
+        assessment.setDamageSeverity(request.getDamageSeverity().trim().toUpperCase());
+        assessment.setEstimatedCost(request.getEstimatedCost());
+
+        if (request.getAssessmentStatus() != null && !request.getAssessmentStatus().isBlank()) {
+            assessment.setAssessmentStatus(request.getAssessmentStatus().trim().toUpperCase());
+        }
+
+        DamageAssessment saved = repository.save(assessment);
         return DamageAssessmentResponse.fromEntity(saved);
     }
 
     @Transactional(readOnly = true)
     public List<DamageAssessmentResponse> getAllAssessments() {
-        return damageAssessmentRepository.findAllByOrderByAssessedAtDesc()
+        return repository.findAllByOrderByAssessedAtDesc()
                 .stream()
                 .map(DamageAssessmentResponse::fromEntity)
                 .toList();
@@ -46,66 +49,44 @@ public class DamageAssessmentService {
 
     @Transactional(readOnly = true)
     public DamageAssessmentResponse getAssessmentById(UUID id) {
-        return DamageAssessmentResponse.fromEntity(findAssessmentOrThrow(id));
+        return DamageAssessmentResponse.fromEntity(findOrThrow(id));
     }
 
     @Transactional(readOnly = true)
     public List<DamageAssessmentResponse> getAssessmentsByClaimId(String claimId) {
-        if (claimId == null || claimId.isBlank()) {
-            throw new InvalidAssessmentDataException("Claim ID is required");
-        }
-        return damageAssessmentRepository.findByClaimIdOrderByAssessedAtDesc(claimId.trim())
+        return repository.findByClaimIdOrderByAssessedAtDesc(claimId.trim())
                 .stream()
                 .map(DamageAssessmentResponse::fromEntity)
                 .toList();
     }
 
-    public DamageAssessmentResponse updateAssessment(UUID id, DamageAssessmentRequest request) {
-        DamageAssessment existing = findAssessmentOrThrow(id);
-        applyRequestFields(existing, request, false);
-        DamageAssessment updated = damageAssessmentRepository.save(existing);
+    public DamageAssessmentResponse updateAssessment(UUID id, UpdateAssessmentRequest request) {
+        DamageAssessment assessment = findOrThrow(id);
+        assessment.setClaimId(request.getClaimId().trim());
+        assessment.setImageId(request.getImageId().trim());
+        assessment.setDamageDescription(request.getDamageDescription().trim());
+        assessment.setDamageSeverity(request.getDamageSeverity().trim().toUpperCase());
+        assessment.setEstimatedCost(request.getEstimatedCost());
+        assessment.setAssessmentStatus(request.getAssessmentStatus().trim().toUpperCase());
+
+        DamageAssessment updated = repository.save(assessment);
         return DamageAssessmentResponse.fromEntity(updated);
     }
 
-    public DamageAssessmentResponse updateAssessmentStatus(UUID id, AssessmentStatusUpdateRequest request) {
-        DamageAssessment existing = findAssessmentOrThrow(id);
-        existing.setAssessmentStatus(AssessmentStatus.normalizeAndValidate(request.assessmentStatus()));
-        DamageAssessment updated = damageAssessmentRepository.save(existing);
+    public DamageAssessmentResponse updateAssessmentStatus(UUID id, UpdateAssessmentStatusRequest request) {
+        DamageAssessment assessment = findOrThrow(id);
+        assessment.setAssessmentStatus(request.getAssessmentStatus().trim().toUpperCase());
+        DamageAssessment updated = repository.save(assessment);
         return DamageAssessmentResponse.fromEntity(updated);
     }
 
     public void deleteAssessment(UUID id) {
-        DamageAssessment existing = findAssessmentOrThrow(id);
-        damageAssessmentRepository.delete(existing);
+        DamageAssessment assessment = findOrThrow(id);
+        repository.delete(assessment);
     }
 
-    private DamageAssessment findAssessmentOrThrow(UUID id) {
-        return damageAssessmentRepository.findById(id)
-                .orElseThrow(() -> new AssessmentNotFoundException(
-                        "Damage assessment not found with ID: " + id
-                ));
-    }
-
-    private void applyRequestFields(
-            DamageAssessment assessment,
-            DamageAssessmentRequest request,
-            boolean isCreate) {
-        assessment.setClaimId(request.claimId().trim());
-        assessment.setImageId(request.imageId().trim());
-        assessment.setDamageDescription(request.damageDescription().trim());
-        assessment.setDamageSeverity(DamageSeverity.normalizeAndValidate(request.damageSeverity()));
-        assessment.setEstimatedCost(request.estimatedCost());
-
-        if (request.assessmentStatus() != null && !request.assessmentStatus().isBlank()) {
-            assessment.setAssessmentStatus(AssessmentStatus.normalizeAndValidate(request.assessmentStatus()));
-        } else if (isCreate && (assessment.getAssessmentStatus() == null || assessment.getAssessmentStatus().isBlank())) {
-            assessment.setAssessmentStatus(AssessmentStatus.PENDING.name());
-        }
-
-        if (request.assessedAt() != null) {
-            assessment.setAssessedAt(request.assessedAt());
-        } else if (isCreate || assessment.getAssessedAt() == null) {
-            assessment.setAssessedAt(LocalDateTime.now());
-        }
+    private DamageAssessment findOrThrow(UUID id) {
+        return repository.findById(id)
+                .orElseThrow(() -> new AssessmentNotFoundException(id));
     }
 }

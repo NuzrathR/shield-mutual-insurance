@@ -1,7 +1,5 @@
 package com.shieldmutual.damage_assessment_service.exception;
 
-import jakarta.validation.ConstraintViolation;
-import jakarta.validation.ConstraintViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -15,38 +13,21 @@ import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-/**
- * Translates application and validation exceptions into consistent JSON error responses.
- */
 @RestControllerAdvice
 public class GlobalExceptionHandler {
 
     @ExceptionHandler(AssessmentNotFoundException.class)
-    public ResponseEntity<Map<String, Object>> handleAssessmentNotFound(AssessmentNotFoundException ex) {
+    public ResponseEntity<Map<String, Object>> handleNotFound(AssessmentNotFoundException ex) {
         return buildErrorResponse(HttpStatus.NOT_FOUND, ex.getMessage(), null);
-    }
-
-    @ExceptionHandler(InvalidAssessmentDataException.class)
-    public ResponseEntity<Map<String, Object>> handleInvalidAssessmentData(InvalidAssessmentDataException ex) {
-        return buildErrorResponse(HttpStatus.BAD_REQUEST, ex.getMessage(), null);
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public ResponseEntity<Map<String, Object>> handleValidationErrors(MethodArgumentNotValidException ex) {
         Map<String, String> fieldErrors = new LinkedHashMap<>();
         for (FieldError error : ex.getBindingResult().getFieldErrors()) {
-            fieldErrors.putIfAbsent(error.getField(), error.getDefaultMessage());
+            fieldErrors.put(error.getField(), error.getDefaultMessage());
         }
         return buildErrorResponse(HttpStatus.BAD_REQUEST, "Validation failed", fieldErrors);
-    }
-
-    @ExceptionHandler(ConstraintViolationException.class)
-    public ResponseEntity<Map<String, Object>> handleConstraintViolation(ConstraintViolationException ex) {
-        Map<String, String> violations = new LinkedHashMap<>();
-        for (ConstraintViolation<?> violation : ex.getConstraintViolations()) {
-            violations.putIfAbsent(violation.getPropertyPath().toString(), violation.getMessage());
-        }
-        return buildErrorResponse(HttpStatus.BAD_REQUEST, "Validation failed", violations);
     }
 
     @ExceptionHandler(MethodArgumentTypeMismatchException.class)
@@ -57,33 +38,25 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(HttpMessageNotReadableException.class)
     public ResponseEntity<Map<String, Object>> handleUnreadableBody(HttpMessageNotReadableException ex) {
-        return buildErrorResponse(
-                HttpStatus.BAD_REQUEST,
-                "Malformed or invalid JSON request body. Check field types and timestamp format (YYYY-MM-DDTHH:mm:ss)",
-                null
-        );
+        return buildErrorResponse(HttpStatus.BAD_REQUEST, "Malformed or missing JSON request body", null);
     }
 
     @ExceptionHandler(Exception.class)
     public ResponseEntity<Map<String, Object>> handleGenericException(Exception ex) {
-        return buildErrorResponse(
-                HttpStatus.INTERNAL_SERVER_ERROR,
-                "An unexpected internal server error occurred",
-                null
-        );
+        return buildErrorResponse(HttpStatus.INTERNAL_SERVER_ERROR, "An unexpected error occurred", null);
     }
 
     private ResponseEntity<Map<String, Object>> buildErrorResponse(
             HttpStatus status,
             String message,
-            Map<String, String> details) {
+            Map<String, String> errors) {
         Map<String, Object> body = new LinkedHashMap<>();
-        body.put("timestamp", LocalDateTime.now().toString());
+        body.put("timestamp", LocalDateTime.now());
         body.put("status", status.value());
         body.put("error", status.getReasonPhrase());
         body.put("message", message);
-        if (details != null && !details.isEmpty()) {
-            body.put("details", details);
+        if (errors != null && !errors.isEmpty()) {
+            body.put("details", errors);
         }
         return ResponseEntity.status(status).body(body);
     }
