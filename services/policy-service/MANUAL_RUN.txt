@@ -1,0 +1,188 @@
+================================================================================
+ POLICY SERVICE - MANUAL RUN GUIDE (standalone local Docker run)
+ OUSL EEI 6369 Cloud Computing - Shield Mutual Insurance
+================================================================================
+
+This guide is for running ONLY policy-service on your own PC.
+The service builds its own Docker image and uses its own local PostgreSQL
+container, so one member can develop/demo this service without starting the
+other four services.
+
+Folder: services/policy-service/
+Files :
+  run.bat          Windows helper (start / stop / logs / status / test ...)
+  MANUAL_RUN.txt   This guide
+  .env.example     Template for local settings (copied to .env by run.bat)
+  Dockerfile       Builds this service only
+  pom.xml          Maven project (Java 21, Spring Boot)
+
+--------------------------------------------------------------------------------
+1. WHAT YOU NEED
+--------------------------------------------------------------------------------
+- Windows 10/11 with Docker Desktop installed and RUNNING.
+  Check in cmd:
+      docker --version
+      docker info
+- Internet access for the first build (Maven dependencies + Docker images).
+- No Java/Maven needed to run the service in Docker.
+- Java 21 + Maven 3.9+ are needed only for "run.bat test".
+
+Ports/names used by this helper (separate from the full-stack names):
+  App container : shield-policy-local  (image shield-policy-service:local)
+  Local DB      : shield-policy-db     (postgres:17-alpine, volume shield-policy-pgdata)
+  Network       : shield-policy-net
+  App URL       : http://localhost:8082  (change HOST_PORT in .env if needed)
+  Health URL    : http://localhost:8082/api/policies/health
+
+NOTE: These helpers do NOT remove or overwrite the full-stack containers
+      (shield-*-container) created by the root docker-compose.yml.
+
+--------------------------------------------------------------------------------
+2. QUICK START
+--------------------------------------------------------------------------------
+Option A - double-click run.bat, then choose:
+    1. Start / rebuild this service  (Docker)
+
+Option B - from cmd in this folder (services\policy-service):
+    run.bat start
+
+First run:
+  1) run.bat creates .env from .env.example if .env is missing.
+  2) Starts local PostgreSQL container shield-policy-db and waits for it.
+  3) Builds image shield-policy-service:local from this folder's Dockerfile.
+  4) Starts container shield-policy-local and waits until it is healthy.
+  5) Creates the policies table if it does not exist.
+     (policy-service uses spring.jpa.hibernate.ddl-auto=none, so the table
+      must exist; run.bat runs CREATE TABLE IF NOT EXISTS policies.)
+
+Health check (cmd / browser):
+    curl http://localhost:8082/api/policies/health
+
+If port 8082 is already in use (for example the root full stack is running):
+  - Stop the root stack first: go to the repository root and run "run.bat stop", OR
+  - Edit .env and set a different HOST_PORT (for example HOST_PORT=18082),
+    then run "run.bat restart" and use that port in the URLs below.
+
+--------------------------------------------------------------------------------
+3. run.bat COMMANDS
+--------------------------------------------------------------------------------
+    run.bat                  Interactive menu (double-click)
+    run.bat start            Build + start only this service + local DB
+    run.bat stop             Stop/remove app container; stop local DB (data kept)
+    run.bat restart          Stop, rebuild and start
+    run.bat status           Container status + health URL
+    run.bat logs             Last 120 log lines of the app container
+    run.bat env              Open .env in Notepad (saved values used on next start)
+    run.bat manual           Open this file
+    run.bat test             Run Maven tests for only this service (needs Maven)
+    run.bat check            Check Docker + .env (does not start anything)
+    run.bat help             Show commands
+
+After editing .env, run "run.bat restart" (or start) to apply the changes.
+
+--------------------------------------------------------------------------------
+4. .env SETTINGS
+--------------------------------------------------------------------------------
+The real .env file is git-ignored - never commit real passwords/keys.
+
+    DB_URL=jdbc:postgresql://shield-policy-db:5432/shieldmutualdb
+    DB_USERNAME=shieldadmin
+    DB_PASSWORD=shieldlocal
+    HOST_PORT=8082
+
+- Keep DB_URL host as shield-policy-db if you use the helper's local DB.
+- DB_USERNAME / DB_PASSWORD are used when the local DB container is first
+  created. If you later change them, the old volume still has the old password;
+  either keep the defaults or recreate the DB container + volume (see section 7).
+- To use an external PostgreSQL instead, change DB_URL/username/password.
+
+--------------------------------------------------------------------------------
+5. REST API (base http://localhost:8082)
+--------------------------------------------------------------------------------
+Method  Path                       Description
+GET     /api/policies/health       Health check
+GET     /api/policies              List all policies
+GET     /api/policies/{id}         Get one policy by numeric id
+POST    /api/policies              Create policy
+PUT     /api/policies/{id}         Update policy
+DELETE  /api/policies/{id}         Delete policy
+
+Example health check (cmd):
+    curl http://localhost:8082/api/policies/health
+
+Example create policy (cmd):
+    curl -X POST http://localhost:8082/api/policies ^
+      -H "Content-Type: application/json" ^
+      -d "{\"policyNumber\":\"POL-1001\",\"customerId\":1,\"policyType\":\"AUTO\",\"premiumAmount\":15000.00,\"coverageAmount\":500000.00,\"startDate\":\"2026-01-01\",\"endDate\":\"2026-12-31\",\"status\":\"ACTIVE\"}"
+
+Example list policies:
+    curl http://localhost:8082/api/policies
+
+Example get policy id 1:
+    curl http://localhost:8082/api/policies/1
+
+Example update policy id 1:
+    curl -X PUT http://localhost:8082/api/policies/1 ^
+      -H "Content-Type: application/json" ^
+      -d "{\"policyNumber\":\"POL-1001\",\"customerId\":1,\"policyType\":\"AUTO\",\"premiumAmount\":16000.00,\"coverageAmount\":500000.00,\"startDate\":\"2026-01-01\",\"endDate\":\"2026-12-31\",\"status\":\"ACTIVE\"}"
+
+Example delete policy id 1:
+    curl -X DELETE http://localhost:8082/api/policies/1
+
+Expected table: policies.
+
+--------------------------------------------------------------------------------
+6. CHECKING CONTAINERS / LOGS / DB
+--------------------------------------------------------------------------------
+    docker ps -a --filter name=shield-policy
+    docker logs --tail 100 shield-policy-local
+    docker exec -it shield-policy-db psql -U shieldadmin -d shieldmutualdb -c "\dt"
+    docker exec -it shield-policy-db psql -U shieldadmin -d shieldmutualdb -c "select * from policies;"
+
+--------------------------------------------------------------------------------
+7. STOP / RESET / TROUBLESHOOTING
+--------------------------------------------------------------------------------
+Stop service (data is kept in volume shield-policy-pgdata):
+    run.bat stop
+
+Apply .env changes:
+    run.bat restart
+
+Full reset of ONLY this service's local DB (deletes policies data):
+    run.bat stop
+    docker rm -f shield-policy-db
+    docker volume rm shield-policy-pgdata
+    run.bat start
+
+Container name/port conflict:
+    "port is already allocated" -> another service uses HOST_PORT 8082.
+    Stop the full stack (root run.bat stop) or change HOST_PORT in .env.
+
+Build is slow the first time:
+    Normal (Maven downloads dependencies inside Docker). Later builds use cache.
+
+View why a container failed:
+    run.bat logs
+    docker logs shield-policy-local
+
+Pull latest changes from GitHub before starting if group members updated code:
+    git pull
+
+--------------------------------------------------------------------------------
+8. HOW THIS FITS THE GROUP ARCHITECTURE
+--------------------------------------------------------------------------------
+- Full production-style setup (all 5 services + AWS RDS/S3/SQS): see repository
+  root README.md and docker-compose.yml.
+- Other services call Policy Service:
+    Claim Service uses POLICY_SERVICE_URL to validate policyNumber via
+    GET /api/policies. If Claim Service runs on another laptop, that member must
+    set POLICY_SERVICE_URL=http://<your-ip>:8082 and allow port 8082 in Windows
+    Firewall.
+- Each service folder has its own run.bat + MANUAL_RUN.txt so every member can
+  run their own microservice on their own device:
+    services/policy-service/run.bat
+    services/claim-service/run.bat
+    services/image-service/run.bat
+    services/damage-assessment-service/run.bat
+    services/notification-service/run.bat
+================================================================================

@@ -1,3 +1,4 @@
 # Keep local environment and secret files out of Git
 .env
 .env.*
+!.env.example

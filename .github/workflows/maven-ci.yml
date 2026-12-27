@@ -1,4 +1,3 @@
-
 name: Shield Mutual CI
 
 on:
@@ -7,6 +6,9 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   test:
@@ -39,3 +41,51 @@ jobs:
           SQS_QUEUE_URL: https://sqs.ap-southeast-2.amazonaws.com/000000000000/ci-test-queue
           AWS_REGION: ap-southeast-2
         run: mvn -B -f services/${{ matrix.service }}/pom.xml test
+
+  build-and-push:
+    name: Build & Push ${{ matrix.service }}
+    needs: test
+    if: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+      id-token: write
+
+    strategy:
+      fail-fast: false
+      matrix:
+        service:
+          - policy-service
+          - claim-service
+          - image-service
+          - damage-assessment-service
+          - notification-service
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::019610086046:role/ShieldMutualGitHubActionsRole
+          aws-region: ap-southeast-2
+          role-session-name: shield-mutual-${{ github.run_id }}-${{ matrix.service }}
+
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build and push Docker image
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          ECR_REPOSITORY: shield-mutual/${{ matrix.service }}
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          docker build \
+            -t "$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG" \
+            -t "$ECR_REGISTRY/$ECR_REPOSITORY:latest" \
+            "services/${{ matrix.service }}"
+          docker push "$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG"
+          docker push "$ECR_REGISTRY/$ECR_REPOSITORY:latest"
