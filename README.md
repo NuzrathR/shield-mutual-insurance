@@ -120,6 +120,47 @@ docker compose down
 
 ---
 
+## Running a Single Service on a Member's PC
+
+Each microservice folder also contains its own Windows helper so a group member can
+run only their assigned service on their own device (own Docker image + own local
+PostgreSQL container), without starting the other four services:
+
+| Service | Folder | Helper | App container | Local DB container | Port | Health path |
+|---|---|---|---|---|---|---|
+| Policy | `services/policy-service/` | `run.bat` + `MANUAL_RUN.txt` | `shield-policy-local` | `shield-policy-db` | 8082 | `/api/policies/health` |
+| Claim | `services/claim-service/` | `run.bat` + `MANUAL_RUN.txt` | `shield-claim-local` | `shield-claim-db` | 8081 | `/api/claims/health` |
+| Image | `services/image-service/` | `run.bat` + `MANUAL_RUN.txt` | `shield-image-local` | `shield-image-db` | 8083 | `/api/images/health` |
+| Damage Assessment | `services/damage-assessment-service/` | `run.bat` + `MANUAL_RUN.txt` | `shield-damage-assessment-local` | `shield-damage-assessment-db` | 8084 | `/api/assessments/health` |
+| Notification | `services/notification-service/` | `run.bat` + `MANUAL_RUN.txt` | `shield-notification-local` | `shield-notification-db` | 8085 | `/api/notifications/health` |
+
+Quick start inside a service folder:
+
+```bat
+run.bat start      :: build + start only this service (local DB auto-started)
+run.bat status     :: container status + health URL
+run.bat logs       :: last 120 log lines
+run.bat stop       :: stop app container + local DB (data volume kept)
+run.bat restart    :: apply .env changes
+```
+
+- On first start, `run.bat` copies `.env.example` to the service's local (git-ignored)
+  `.env` and starts a dedicated `postgres:17-alpine` container on a private Docker
+  network. Standalone container/image names differ from the full-stack names above,
+  so they do not remove or overwrite the root `docker compose` containers.
+- Default host ports are the standard service ports (8082/8081/8083/8084/8085).
+  If the full stack is already using them, stop the full stack first (`run.bat stop`
+  in the repository root) or set a different `HOST_PORT` in the service's `.env`.
+- Cross-service URLs (`POLICY_SERVICE_URL`, `CLAIM_SERVICE_URL`, `IMAGE_SERVICE_URL`)
+  default to `http://host.docker.internal:<port>` for services running on the same PC.
+  For a demo where members run services on different laptops on the same network,
+  point them to the other member's IP (for example `http://192.168.1.25:8081`) and
+  allow the port in Windows Firewall. See each folder's `MANUAL_RUN.txt`.
+- See each service's `MANUAL_RUN.txt` for environment variables, API examples,
+  logs, reset steps and troubleshooting.
+
+---
+
 ## REST API Endpoints
 
 ### 1. Policy Service (`http://localhost:8082`)

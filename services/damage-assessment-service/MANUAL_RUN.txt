@@ -1,0 +1,195 @@
+================================================================================
+ DAMAGE ASSESSMENT SERVICE - MANUAL RUN GUIDE (standalone local Docker run)
+ OUSL EEI 6369 Cloud Computing - Shield Mutual Insurance
+================================================================================
+
+This guide is for running ONLY damage-assessment-service on your own PC.
+The service builds its own Docker image and uses its own local PostgreSQL
+container, so one member can develop/demo this service without starting the
+other four services.
+
+Folder: services/damage-assessment-service/
+Files :
+  run.bat          Windows helper (start / stop / logs / status / test ...)
+  MANUAL_RUN.txt   This guide
+  .env.example     Template for local settings (copied to .env by run.bat)
+  Dockerfile       Builds this service only
+  pom.xml          Maven project (Java 21, Spring Boot)
+
+--------------------------------------------------------------------------------
+1. WHAT YOU NEED
+--------------------------------------------------------------------------------
+- Windows 10/11 with Docker Desktop installed and RUNNING.
+  Check in cmd:
+      docker --version
+      docker info
+- Internet access for the first build (Maven dependencies + Docker images).
+- No Java/Maven needed to run the service in Docker.
+- Java 21 + Maven 3.9+ are needed only for "run.bat test".
+
+Ports/names used by this helper (separate from the full-stack names):
+  App container : shield-damage-assessment-local
+                  (image shield-damage-assessment-service:local)
+  Local DB      : shield-damage-assessment-db
+                  (postgres:17-alpine, volume shield-damage-assessment-pgdata)
+  Network       : shield-damage-assessment-net
+  App URL       : http://localhost:8084  (change HOST_PORT in .env if needed)
+  Health URL    : http://localhost:8084/api/assessments/health
+
+NOTE: These helpers do NOT remove or overwrite the full-stack containers
+      (shield-*-container) created by the root docker-compose.yml.
+
+--------------------------------------------------------------------------------
+2. QUICK START
+--------------------------------------------------------------------------------
+Option A - double-click run.bat, then choose:
+    1. Start / rebuild this service  (Docker)
+
+Option B - from cmd in this folder (services\damage-assessment-service):
+    run.bat start
+
+First run:
+  1) run.bat creates .env from .env.example if .env is missing.
+  2) Starts local PostgreSQL container shield-damage-assessment-db and waits.
+  3) Builds image shield-damage-assessment-service:local from this Dockerfile.
+  4) Starts container shield-damage-assessment-local and waits until healthy.
+  5) damage_assessments table is auto-created by Hibernate (ddl-auto=update).
+
+Health check (cmd / browser):
+    curl http://localhost:8084/api/assessments/health
+
+If port 8084 is already in use (for example the root full stack is running):
+  - Stop the root stack first: go to the repository root and run "run.bat stop", OR
+  - Edit .env and set a different HOST_PORT (for example HOST_PORT=18084),
+    then run "run.bat restart" and use that port in the URLs below.
+
+--------------------------------------------------------------------------------
+3. run.bat COMMANDS
+--------------------------------------------------------------------------------
+    run.bat                  Interactive menu (double-click)
+    run.bat start            Build + start only this service + local DB
+    run.bat stop             Stop/remove app container; stop local DB (data kept)
+    run.bat restart          Stop, rebuild and start
+    run.bat status           Container status + health URL
+    run.bat logs             Last 120 log lines of the app container
+    run.bat env              Open .env in Notepad (saved values used on next start)
+    run.bat manual           Open this file
+    run.bat test             Run Maven tests for only this service (needs Maven)
+    run.bat check            Check Docker + .env (does not start anything)
+    run.bat help             Show commands
+
+After editing .env, run "run.bat restart" (or start) to apply the changes.
+
+--------------------------------------------------------------------------------
+4. .env SETTINGS
+--------------------------------------------------------------------------------
+The real .env file is git-ignored - never commit real passwords/keys.
+
+    DB_URL=jdbc:postgresql://shield-damage-assessment-db:5432/shieldmutualdb
+    DB_USERNAME=shieldadmin
+    DB_PASSWORD=shieldlocal
+    HOST_PORT=8084
+    CLAIM_SERVICE_URL=http://host.docker.internal:8081
+    IMAGE_SERVICE_URL=http://host.docker.internal:8083
+
+- Keep DB_URL host as shield-damage-assessment-db if you use helper's local DB.
+- DB_USERNAME / DB_PASSWORD are used when the local DB container is first
+  created. If you later change them, the old volume still has the old password;
+  either keep the defaults or recreate the DB container + volume (see section 7).
+- CLAIM_SERVICE_URL verifies claimId; IMAGE_SERVICE_URL verifies imageId:
+    * same PC (Claim Service on 8081, Image Service on 8083):
+        http://host.docker.internal:8081
+        http://host.docker.internal:8083
+    * another member's laptop: http://<their-ip>:<port>
+    * empty value: skips the related verification (standalone testing only).
+
+--------------------------------------------------------------------------------
+5. REST API (base http://localhost:8084)
+--------------------------------------------------------------------------------
+Method  Path                                    Description
+GET     /api/assessments/health                 Health check
+POST    /api/assessments                        Create assessment
+GET     /api/assessments                        List all assessments
+GET     /api/assessments/{id}                   Get one assessment by id
+GET     /api/assessments/claim/{claimId}        List assessments for a claim
+PUT     /api/assessments/{id}                   Update assessment
+PATCH   /api/assessments/{id}/status            Update assessment status
+DELETE  /api/assessments/{id}                   Delete assessment
+
+Example health check (cmd):
+    curl http://localhost:8084/api/assessments/health
+
+Example create assessment (cmd):
+    curl -X POST http://localhost:8084/api/assessments ^
+      -H "Content-Type: application/json" ^
+      -d "{\"claimId\":\"CLM-1001\",\"imageId\":\"<image-uuid>\",\"damageDescription\":\"Front bumper and headlight damage\",\"damageSeverity\":\"MEDIUM\",\"estimatedCost\":85000.00,\"assessmentStatus\":\"PENDING\"}"
+
+Example list assessments:
+    curl http://localhost:8084/api/assessments
+
+Example update status (use existing assessment id):
+    curl -X PATCH http://localhost:8084/api/assessments/<id>/status ^
+      -H "Content-Type: application/json" ^
+      -d "{\"assessmentStatus\":\"COMPLETED\"}"
+
+Note: If CLAIM_SERVICE_URL / IMAGE_SERVICE_URL are set, claimId and imageId must
+exist in those services when creating/updating an assessment, otherwise the
+request is rejected with an error. For standalone tests without those services,
+leave both URL variables empty in .env.
+
+Expected table: damage_assessments.
+
+--------------------------------------------------------------------------------
+6. CHECKING CONTAINERS / LOGS / DB
+--------------------------------------------------------------------------------
+    docker ps -a --filter name=shield-damage-assessment
+    docker logs --tail 100 shield-damage-assessment-local
+    docker exec -it shield-damage-assessment-db psql -U shieldadmin -d shieldmutualdb -c "\dt"
+    docker exec -it shield-damage-assessment-db psql -U shieldadmin -d shieldmutualdb -c "select * from damage_assessments;"
+
+--------------------------------------------------------------------------------
+7. STOP / RESET / TROUBLESHOOTING
+--------------------------------------------------------------------------------
+Stop service (data is kept in volume shield-damage-assessment-pgdata):
+    run.bat stop
+
+Apply .env changes:
+    run.bat restart
+
+Full reset of ONLY this service's local DB (deletes damage_assessments data):
+    run.bat stop
+    docker rm -f shield-damage-assessment-db
+    docker volume rm shield-damage-assessment-pgdata
+    run.bat start
+
+Container name/port conflict:
+    "port is already allocated" -> another service uses HOST_PORT 8084.
+    Stop the full stack (root run.bat stop) or change HOST_PORT in .env.
+
+Build is slow the first time:
+    Normal (Maven downloads dependencies inside Docker). Later builds use cache.
+
+View why a container failed:
+    run.bat logs
+    docker logs shield-damage-assessment-local
+
+Pull latest changes from GitHub before starting if group members updated code:
+    git pull
+
+--------------------------------------------------------------------------------
+8. HOW THIS FITS THE GROUP ARCHITECTURE
+--------------------------------------------------------------------------------
+- Full production-style setup (all 5 services + AWS RDS/S3/SQS): see repository
+  root README.md and docker-compose.yml.
+- Damage Assessment Service calls Claim Service (CLAIM_SERVICE_URL) and Image
+  Service (IMAGE_SERVICE_URL). If members run their services on their own
+  laptops, set those URLs to the other laptops' IP addresses (same Wi-Fi/LAN)
+  and allow ports 8081 / 8083 in their Windows Firewall.
+- Each service folder has its own run.bat + MANUAL_RUN.txt so every member can
+  run their own microservice on their own device:
+    services/policy-service/run.bat
+    services/claim-service/run.bat
+    services/image-service/run.bat
+    services/damage-assessment-service/run.bat
+    services/notification-service/run.bat
+================================================================================

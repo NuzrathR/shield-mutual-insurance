@@ -1,0 +1,202 @@
+================================================================================
+ NOTIFICATION SERVICE - MANUAL RUN GUIDE (standalone local Docker run)
+ OUSL EEI 6369 Cloud Computing - Shield Mutual Insurance
+================================================================================
+
+This guide is for running ONLY notification-service on your own PC.
+The service builds its own Docker image and uses its own local PostgreSQL
+container, so one member can develop/demo this service without starting the
+other four services.
+
+Folder: services/notification-service/
+Files :
+  run.bat          Windows helper (start / stop / logs / status / test ...)
+  MANUAL_RUN.txt   This guide
+  .env.example     Template for local settings (copied to .env by run.bat)
+  Dockerfile       Builds this service only
+  pom.xml          Maven project (Java 21, Spring Boot)
+
+--------------------------------------------------------------------------------
+1. WHAT YOU NEED
+--------------------------------------------------------------------------------
+- Windows 10/11 with Docker Desktop installed and RUNNING.
+  Check in cmd:
+      docker --version
+      docker info
+- Internet access for the first build (Maven dependencies + Docker images).
+- No Java/Maven needed to run the service in Docker.
+- Java 21 + Maven 3.9+ are needed only for "run.bat test".
+
+Ports/names used by this helper (separate from the full-stack names):
+  App container : shield-notification-local  (image shield-notification-service:local)
+  Local DB      : shield-notification-db     (postgres:17-alpine, volume shield-notification-pgdata)
+  Network       : shield-notification-net
+  App URL       : http://localhost:8085  (change HOST_PORT in .env if needed)
+  Health URL    : http://localhost:8085/api/notifications/health
+
+NOTE: These helpers do NOT remove or overwrite the full-stack containers
+      (shield-*-container) created by the root docker-compose.yml.
+
+--------------------------------------------------------------------------------
+2. QUICK START
+--------------------------------------------------------------------------------
+Option A - double-click run.bat, then choose:
+    1. Start / rebuild this service  (Docker)
+
+Option B - from cmd in this folder (services\notification-service):
+    run.bat start
+
+First run:
+  1) run.bat creates .env from .env.example if .env is missing.
+  2) Starts local PostgreSQL container shield-notification-db and waits for it.
+  3) Builds image shield-notification-service:local from this folder's Dockerfile.
+  4) Starts container shield-notification-local and waits until it is healthy.
+  5) Notification table is auto-created by Hibernate (ddl-auto=update).
+
+Health check (cmd / browser):
+    curl http://localhost:8085/api/notifications/health
+
+If port 8085 is already in use (for example the root full stack is running):
+  - Stop the root stack first: go to the repository root and run "run.bat stop", OR
+  - Edit .env and set a different HOST_PORT (for example HOST_PORT=18085),
+    then run "run.bat restart" and use that port in the URLs below.
+
+--------------------------------------------------------------------------------
+3. run.bat COMMANDS
+--------------------------------------------------------------------------------
+    run.bat                  Interactive menu (double-click)
+    run.bat start            Build + start only this service + local DB
+    run.bat stop             Stop/remove app container; stop local DB (data kept)
+    run.bat restart          Stop, rebuild and start
+    run.bat status           Container status + health URL
+    run.bat logs             Last 120 log lines of the app container
+    run.bat env              Open .env in Notepad (saved values used on next start)
+    run.bat manual           Open this file
+    run.bat test             Run Maven tests for only this service (needs Maven)
+    run.bat check            Check Docker + .env (does not start anything)
+    run.bat help             Show commands
+
+After editing .env, run "run.bat restart" (or start) to apply the changes.
+
+--------------------------------------------------------------------------------
+4. .env SETTINGS
+--------------------------------------------------------------------------------
+The real .env file is git-ignored - never commit real passwords/keys.
+
+    DB_URL=jdbc:postgresql://shield-notification-db:5432/shieldmutualdb
+    DB_USERNAME=shieldadmin
+    DB_PASSWORD=shieldlocal
+    HOST_PORT=8085
+    CLAIM_SERVICE_URL=http://host.docker.internal:8081
+
+- Keep DB_URL host as shield-notification-db if you use the helper's local DB.
+- DB_USERNAME / DB_PASSWORD are used when the local DB container is first
+  created. If you later change them, the old volume still has the old password;
+  either keep the defaults or recreate the DB container + volume (see section 7).
+- CLAIM_SERVICE_URL is the Claim Service used to verify that claimId exists
+  before a notification is created:
+    * same PC, Claim Service running on port 8081 (root stack or claim helper):
+        http://host.docker.internal:8081
+    * Claim Service running on another member's laptop (same Wi-Fi/LAN):
+        http://<claim-member-ip>:8081   (allow port 8081 in their firewall)
+    * empty value: notification-service skips the claim check (standalone test).
+
+To use an external PostgreSQL instead of the helper DB, change DB_URL/username/
+password to that server (the helper still starts its local DB unless you stop it;
+the service will use the DB_URL from .env).
+
+--------------------------------------------------------------------------------
+5. REST API (base http://localhost:8085)
+--------------------------------------------------------------------------------
+Method  Path                                     Description
+GET     /api/notifications/health                Health check
+POST    /api/notifications                       Create notification
+GET     /api/notifications                       List all notifications
+GET     /api/notifications/{id}                  Get one notification by UUID
+GET     /api/notifications/claim/{claimId}       List notifications for a claim
+PATCH   /api/notifications/{id}/status           Update status
+DELETE  /api/notifications/{id}                  Delete notification
+
+Example health check (cmd):
+    curl http://localhost:8085/api/notifications/health
+
+Example create notification (requires Claim Service to be reachable when
+CLAIM_SERVICE_URL is set and the claimId must exist there):
+    curl -X POST http://localhost:8085/api/notifications ^
+      -H "Content-Type: application/json" ^
+      -d "{\"claimId\":\"CLM-1001\",\"recipient\":\"customer@example.com\",\"message\":\"Your claim has been received\",\"notificationType\":\"CLAIM_UPDATE\",\"status\":\"PENDING\"}"
+
+Example list notifications:
+    curl http://localhost:8085/api/notifications
+
+Example update status (use the UUID returned by create/list):
+    curl -X PATCH http://localhost:8085/api/notifications/<id>/status ^
+      -H "Content-Type: application/json" ^
+      -d "{\"status\":\"SENT\"}"
+
+Example delete:
+    curl -X DELETE http://localhost:8085/api/notifications/<id>
+
+Note: If CLAIM_SERVICE_URL is set but Claim Service is not running, creating a
+notification returns an error (Claim Service unavailable). Leave
+CLAIM_SERVICE_URL empty in .env for standalone API tests that do not need claim
+verification, or start the Claim Service (root stack or its member's helper).
+
+--------------------------------------------------------------------------------
+6. CHECKING CONTAINERS / LOGS / DB
+--------------------------------------------------------------------------------
+    docker ps -a --filter name=shield-notification
+    docker logs --tail 100 shield-notification-local
+    docker exec -it shield-notification-db psql -U shieldadmin -d shieldmutualdb -c "\dt"
+    docker exec -it shield-notification-db psql -U shieldadmin -d shieldmutualdb -c "select * from notifications;"
+
+Expected table: notifications.
+
+--------------------------------------------------------------------------------
+7. STOP / RESET / TROUBLESHOOTING
+--------------------------------------------------------------------------------
+Stop service (data is kept in volume shield-notification-pgdata):
+    run.bat stop
+
+Apply .env changes:
+    run.bat restart
+
+Full reset of ONLY this service's local DB (deletes notifications data):
+    run.bat stop
+    docker rm -f shield-notification-db
+    docker volume rm shield-notification-pgdata
+    run.bat start
+
+Container name/port conflict:
+    "port is already allocated" -> another service uses HOST_PORT 8085.
+    Stop the full stack (root run.bat stop) or change HOST_PORT in .env.
+
+Build is slow the first time:
+    Normal (Maven downloads dependencies inside Docker). Later builds use cache.
+    Make sure Docker Desktop has enough disk/memory.
+
+View why a container failed:
+    run.bat logs
+    docker logs shield-notification-local
+
+Pull latest changes from GitHub before starting if group members updated code:
+    git pull
+
+--------------------------------------------------------------------------------
+8. HOW THIS FITS THE GROUP ARCHITECTURE
+--------------------------------------------------------------------------------
+- Full production-style setup (all 5 services + AWS RDS/S3/SQS): see repository
+  root README.md and docker-compose.yml.
+- Each service folder has its own run.bat + MANUAL_RUN.txt so every member can
+  run their own microservice on their own device:
+    services/policy-service/run.bat
+    services/claim-service/run.bat
+    services/image-service/run.bat
+    services/damage-assessment-service/run.bat
+    services/notification-service/run.bat
+- Cross-service URLs are environment variables in .env. For a group demo across
+  different laptops on the same network, set each dependency URL to the IP
+  address of the member running that service (for example
+  CLAIM_SERVICE_URL=http://192.168.1.25:8081) and allow that port in Windows
+  Firewall.
+================================================================================
