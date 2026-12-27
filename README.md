@@ -91,14 +91,28 @@ Workflow file: `.github/workflows/maven-ci.yml`
 
 | Job | Trigger | What it does |
 |---|---|---|
-| `test` (matrix × 5 services) | Push to `main`, pull request to `main`, manual | Runs `mvn -B -f services/<service>/pom.xml test` with Java 21 for `claim-service`, `policy-service`, `image-service`, `damage-assessment-service`, and `notification-service`. |
-| `build-and-push` (matrix × 5 services) | Push to `main`, manual run on `main` (after `test` passes) | Builds each service Docker image from `services/<service>` and pushes it to Amazon ECR tagged with both the git commit SHA and `latest`. |
+| `test` (matrix × 5 services) | Push to `main`, pull request to `main`, manual | Runs Maven tests with Java 21 for all five microservices. |
+| `sonarcloud` (matrix × 5 services) | When explicitly enabled; push to `main` and trusted same-repository PRs | Runs SonarCloud analysis for each service. It is skipped until the SonarCloud projects and GitHub variables/secrets below are configured. |
+| `trivy-pr-scan` (matrix × 5 services) | Pull request to `main` | Builds each service image locally, scans OS/library vulnerabilities, and uploads a JSON report artifact. No AWS credentials are used. |
+| `build-and-push` (matrix × 5 services) | Push to `main`, manual run on `main`, after tests and enabled SonarCloud analysis succeed | Builds and scans each image before authenticating to ECR; pushes the scanned image tagged with the commit SHA and `latest`. |
+
+**Enable SonarCloud (one-time setup):** Create/bind five SonarCloud projects to this GitHub repository (one per microservice), create a SonarCloud token, then in GitHub repository **Settings → Secrets and variables → Actions** add:
+
+- Secret `SONAR_TOKEN` — the SonarCloud analysis token (never commit it).
+- Variables `SONAR_ENABLED=true` and `SONAR_ORGANIZATION=<your SonarCloud organization key>`.
+- Variables `SONAR_PROJECT_KEY_POLICY`, `SONAR_PROJECT_KEY_CLAIM`, `SONAR_PROJECT_KEY_IMAGE`, `SONAR_PROJECT_KEY_ASSESSMENT`, `SONAR_PROJECT_KEY_NOTIFICATION` — exact project keys shown by SonarCloud for the matching service.
+
+Until `SONAR_ENABLED` is set to `true`, the Sonar job is skipped and ECR publishing behaves as before. Once enabled, missing/invalid project configuration fails the Sonar job and prevents that run from publishing images. Sonar analysis runs after tests; the workflow does not wait on Sonar's quality-gate result.
+
+**Trivy behavior:** Trivy scans the built container image for HIGH/CRITICAL OS and library vulnerabilities with known fixes excluded. Findings are report-only (`exit-code: 0`) initially so current deployments are not blocked by existing base-image findings; scanner execution errors still fail the job. Download the per-service `trivy-<service>-<commit-sha>` JSON artifact from the Actions run (retained for 30 days). After reviewing/fixing baseline findings, change `exit-code` to `1` to make HIGH/CRITICAL findings block ECR publishing.
 
 - **ECR registry:** `019610086046.dkr.ecr.ap-southeast-2.amazonaws.com`
 - **ECR repositories:** `shield-mutual/policy-service`, `shield-mutual/claim-service`, `shield-mutual/image-service`, `shield-mutual/damage-assessment-service`, `shield-mutual/notification-service`
 - **Authentication:** GitHub Actions assumes `arn:aws:iam::019610086046:role/ShieldMutualGitHubActionsRole` through GitHub OIDC (`token.actions.githubusercontent.com`) — no long-lived AWS access keys are stored in GitHub secrets.
-- **Trust scope:** only the `main` branch of `pasindu18530/shield-mutual-insurance` can assume the role; pull requests run tests only.
-- **Image scanning:** ECR scan-on-push is enabled for all five repositories.
+- **Trust scope:** only the `main` branch of `pasindu18530/shield-mutual-insurance` can assume the ECR push role; pull-request jobs run tests and Trivy only.
+- **ECR image scanning:** scan-on-push remains enabled for all five repositories in addition to the CI Trivy scan.
+
+A report-ready summary is in [`docs/security-scanning-report-update.md`](docs/security-scanning-report-update.md).
 
 ---
 

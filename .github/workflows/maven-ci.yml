@@ -42,10 +42,134 @@ jobs:
           AWS_REGION: ap-southeast-2
         run: mvn -B -f services/${{ matrix.service }}/pom.xml test
 
-  build-and-push:
-    name: Build & Push ${{ matrix.service }}
+  sonarcloud:
+    name: SonarCloud ${{ matrix.service }}
     needs: test
-    if: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' }}
+    if: >-
+      vars.SONAR_ENABLED == 'true' &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - service: policy-service
+            project_key_var: SONAR_PROJECT_KEY_POLICY
+          - service: claim-service
+            project_key_var: SONAR_PROJECT_KEY_CLAIM
+          - service: image-service
+            project_key_var: SONAR_PROJECT_KEY_IMAGE
+          - service: damage-assessment-service
+            project_key_var: SONAR_PROJECT_KEY_ASSESSMENT
+          - service: notification-service
+            project_key_var: SONAR_PROJECT_KEY_NOTIFICATION
+
+    steps:
+      - name: Checkout repository (full history for blame/PR analysis)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      - name: Validate SonarCloud configuration
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_ORGANIZATION: ${{ vars.SONAR_ORGANIZATION }}
+          SONAR_PROJECT_KEY: ${{ vars[matrix.project_key_var] }}
+        run: |
+          test -n "$SONAR_TOKEN" || { echo "Missing GitHub secret SONAR_TOKEN"; exit 1; }
+          test -n "$SONAR_ORGANIZATION" || { echo "Missing repository variable SONAR_ORGANIZATION"; exit 1; }
+          test -n "$SONAR_PROJECT_KEY" || { echo "Missing repository variable ${{ matrix.project_key_var }}"; exit 1; }
+
+      - name: Build, test and analyze with SonarCloud
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_ORGANIZATION: ${{ vars.SONAR_ORGANIZATION }}
+          SONAR_PROJECT_KEY: ${{ vars[matrix.project_key_var] }}
+        run: >-
+          mvn -B -f services/${{ matrix.service }}/pom.xml verify
+          org.sonarsource.scanner.maven:sonar-maven-plugin:5.9.0.7382:sonar
+          -Dsonar.organization="$SONAR_ORGANIZATION"
+          -Dsonar.projectKey="$SONAR_PROJECT_KEY"
+
+  trivy-pr-scan:
+    name: Trivy image scan (PR) - ${{ matrix.service }}
+    needs: test
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        service:
+          - policy-service
+          - claim-service
+          - image-service
+          - damage-assessment-service
+          - notification-service
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build local image for scanning
+        env:
+          IMAGE_REF: shield-mutual/${{ matrix.service }}:${{ github.sha }}
+        run: docker build -t "$IMAGE_REF" services/${{ matrix.service }}
+
+      - name: Scan image with Trivy (report-only)
+        id: trivy
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          IMAGE_REF: shield-mutual/${{ matrix.service }}:${{ github.sha }}
+        with:
+          image-ref: shield-mutual/${{ matrix.service }}:${{ github.sha }}
+          scanners: vuln
+          vuln-type: os,library
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          format: json
+          output: trivy-${{ matrix.service }}.json
+          exit-code: '0'
+          version: v0.77.0
+
+      - name: Print high/critical findings summary
+        if: always()
+        env:
+          IMAGE_REF: shield-mutual/${{ matrix.service }}:${{ github.sha }}
+        run: |
+          if command -v trivy >/dev/null 2>&1; then
+            trivy image --quiet --format table --scanners vuln --vuln-type os,library \
+              --severity HIGH,CRITICAL --ignore-unfixed "$IMAGE_REF" || true
+          else
+            echo "Trivy binary was not available; see the scan step and report artifact."
+          fi
+
+      - name: Upload Trivy report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: trivy-${{ matrix.service }}-${{ github.sha }}
+          path: trivy-${{ matrix.service }}.json
+          if-no-files-found: warn
+          retention-days: 30
+
+  build-and-push:
+    name: Build, scan & push ${{ matrix.service }}
+    needs: [test, sonarcloud]
+    if: >-
+      always() &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      github.ref == 'refs/heads/main' &&
+      needs.test.result == 'success' &&
+      (needs.sonarcloud.result == 'success' || needs.sonarcloud.result == 'skipped')
     runs-on: ubuntu-latest
 
     permissions:
@@ -66,6 +190,48 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Build local image for scanning and publishing
+        env:
+          IMAGE_REF: shield-mutual/${{ matrix.service }}:${{ github.sha }}
+        run: docker build -t "$IMAGE_REF" services/${{ matrix.service }}
+
+      - name: Scan image with Trivy (report-only)
+        id: trivy
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          IMAGE_REF: shield-mutual/${{ matrix.service }}:${{ github.sha }}
+        with:
+          image-ref: shield-mutual/${{ matrix.service }}:${{ github.sha }}
+          scanners: vuln
+          vuln-type: os,library
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          format: json
+          output: trivy-${{ matrix.service }}.json
+          exit-code: '0'
+          version: v0.77.0
+
+      - name: Print high/critical findings summary
+        if: always()
+        env:
+          IMAGE_REF: shield-mutual/${{ matrix.service }}:${{ github.sha }}
+        run: |
+          if command -v trivy >/dev/null 2>&1; then
+            trivy image --quiet --format table --scanners vuln --vuln-type os,library \
+              --severity HIGH,CRITICAL --ignore-unfixed "$IMAGE_REF" || true
+          else
+            echo "Trivy binary was not available; see the scan step and report artifact."
+          fi
+
+      - name: Upload Trivy report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: trivy-${{ matrix.service }}-${{ github.sha }}
+          path: trivy-${{ matrix.service }}.json
+          if-no-files-found: warn
+          retention-days: 30
+
       - name: Configure AWS credentials (OIDC)
         uses: aws-actions/configure-aws-credentials@v4
         with:
@@ -77,15 +243,14 @@ jobs:
         id: login-ecr
         uses: aws-actions/amazon-ecr-login@v2
 
-      - name: Build and push Docker image
+      - name: Tag and push scanned image to ECR
         env:
           ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
           ECR_REPOSITORY: shield-mutual/${{ matrix.service }}
           IMAGE_TAG: ${{ github.sha }}
+          LOCAL_IMAGE: shield-mutual/${{ matrix.service }}:${{ github.sha }}
         run: |
-          docker build \
-            -t "$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG" \
-            -t "$ECR_REGISTRY/$ECR_REPOSITORY:latest" \
-            "services/${{ matrix.service }}"
+          docker tag "$LOCAL_IMAGE" "$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG"
+          docker tag "$LOCAL_IMAGE" "$ECR_REGISTRY/$ECR_REPOSITORY:latest"
           docker push "$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG"
           docker push "$ECR_REGISTRY/$ECR_REPOSITORY:latest"
