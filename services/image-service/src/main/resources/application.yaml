@@ -32,9 +32,9 @@ management:
         include: health,info
 
 aws:
-  region: ap-southeast-2
+  region: ${AWS_REGION:ap-southeast-2}
   s3:
-    bucket-name: shield-mutual-image-storage-mp
+    bucket-name: ${S3_BUCKET_NAME:shield-mutual-image-storage-mp-019610086046}
 
 services:
   claim-service:

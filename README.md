@@ -1,6 +1,6 @@
 # Shield Mutual Insurance – Auto Claims Processing Engine
 
-Distributed microservices system for **Shield Mutual Insurance** (OUSL Cloud Computing Group Mini-Project), built with Java 21, Spring Boot, Maven, Docker Compose, AWS RDS PostgreSQL, and AWS S3.
+Distributed microservices system for **Shield Mutual Insurance** (OUSL Cloud Computing Group Mini-Project), built with Java 21, Spring Boot, Maven, Docker Compose, AWS RDS PostgreSQL, AWS S3, AWS SQS, and Amazon ECR.
 
 ---
 
@@ -17,7 +17,7 @@ flowchart LR
     Notification["Notification Service\n:8085 -> 8080"]
 
     RDS[("AWS RDS PostgreSQL 17.12\nshieldmutualdb\n(policies, claims, image_metadata,\ndamage_assessments, notifications)")]
-    S3[("AWS S3\nshield-mutual-image-storage-mp\n(ap-southeast-2)")]
+    S3[("AWS S3\nshield-mutual-image-storage-mp-019610086046\n(ap-southeast-2)")]
 
     Client --> Policy
     Client --> Claim
@@ -70,14 +70,35 @@ All five microservices share a single **AWS RDS PostgreSQL** instance (`shieldmu
 Copy `.env.example` to `.env` in the repository root (`.env` is git-ignored; never commit real passwords or AWS keys):
 
 ```env
-DB_URL=jdbc:postgresql://shield-mutual-db.cvo0aoskgr49.ap-southeast-2.rds.amazonaws.com:5432/shieldmutualdb?sslmode=require
+DB_URL=jdbc:postgresql://shield-mutual-db.c1uc6equi3a8.ap-southeast-2.rds.amazonaws.com:5432/shieldmutualdb?sslmode=require
 DB_USERNAME=shieldadmin
 DB_PASSWORD=your_rds_password_here
 
 AWS_REGION=ap-southeast-2
 AWS_ACCESS_KEY_ID=your_aws_access_key_id
 AWS_SECRET_ACCESS_KEY=your_aws_secret_access_key
+SQS_QUEUE_URL=https://sqs.ap-southeast-2.amazonaws.com/019610086046/shield-image-processing-queue
+S3_BUCKET_NAME=shield-mutual-image-storage-mp-019610086046
 ```
+
+`S3_BUCKET_NAME` is optional for AWS deployments where the default bucket name is used; on EC2 the instance role supplies AWS credentials and the bucket/SQS permissions.
+
+---
+
+## CI/CD Pipeline (GitHub Actions + Amazon ECR)
+
+Workflow file: `.github/workflows/maven-ci.yml`
+
+| Job | Trigger | What it does |
+|---|---|---|
+| `test` (matrix × 5 services) | Push to `main`, pull request to `main`, manual | Runs `mvn -B -f services/<service>/pom.xml test` with Java 21 for `claim-service`, `policy-service`, `image-service`, `damage-assessment-service`, and `notification-service`. |
+| `build-and-push` (matrix × 5 services) | Push to `main`, manual run on `main` (after `test` passes) | Builds each service Docker image from `services/<service>` and pushes it to Amazon ECR tagged with both the git commit SHA and `latest`. |
+
+- **ECR registry:** `019610086046.dkr.ecr.ap-southeast-2.amazonaws.com`
+- **ECR repositories:** `shield-mutual/policy-service`, `shield-mutual/claim-service`, `shield-mutual/image-service`, `shield-mutual/damage-assessment-service`, `shield-mutual/notification-service`
+- **Authentication:** GitHub Actions assumes `arn:aws:iam::019610086046:role/ShieldMutualGitHubActionsRole` through GitHub OIDC (`token.actions.githubusercontent.com`) — no long-lived AWS access keys are stored in GitHub secrets.
+- **Trust scope:** only the `main` branch of `pasindu18530/shield-mutual-insurance` can assume the role; pull requests run tests only.
+- **Image scanning:** ECR scan-on-push is enabled for all five repositories.
 
 ---
 

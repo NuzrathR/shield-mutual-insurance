@@ -58,6 +58,7 @@ services:
       DB_PASSWORD: ${DB_PASSWORD}
       AWS_REGION: ${AWS_REGION:-ap-southeast-2}
       SQS_QUEUE_URL: ${SQS_QUEUE_URL}
+      S3_BUCKET_NAME: ${S3_BUCKET_NAME:-shield-mutual-image-storage-mp-019610086046}
       CLAIM_SERVICE_URL: http://claim-service:8080
     depends_on:
       claim-service:
