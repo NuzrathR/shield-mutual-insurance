@@ -92,15 +92,25 @@ Workflow file: `.github/workflows/maven-ci.yml`
 | Job | Trigger | What it does |
 |---|---|---|
 | `test` (matrix x 5 services) | Push to `main`, pull request to `main`, manual | Runs Maven tests with Java 21 for all five microservices. |
-| `trivy-pr-scan` (matrix x 5 services) | Pull request to `main` | Builds each service image locally, scans OS/library vulnerabilities, and uploads a JSON report artifact. No AWS credentials are used. |
-| `build-and-push` (matrix x 5 services) | Push to `main`, manual run on `main` (after tests pass) | Builds and scans each image before authenticating to ECR; pushes the scanned image tagged with the commit SHA and `latest`. |
+| `build-and-scan` (matrix x 5 services) | Push, pull request to `main`, manual | Builds and scans each image with Trivy and uploads a per-service JSON report. On push/manual runs targeting `main`, it then assumes the ECR role with OIDC and pushes that scanned image. On pull requests and non-main manual runs, all five scan jobs still run, while the ECR steps are skipped. |
 
-**Trivy behavior:** Trivy scans each built container image for HIGH/CRITICAL OS and application-library vulnerabilities, ignoring findings without an available fix. Reports are uploaded as per-service GitHub Actions artifacts and retained for 30 days. Findings are report-only (`exit-code: 0`) initially so existing ECR publishing is not interrupted by baseline vulnerabilities; scanner execution errors still fail the job. After reviewing and fixing baseline findings, change `exit-code` to `1` to make HIGH/CRITICAL findings block ECR publishing.
+**Required GitHub repository variables** (Settings -> Secrets and variables -> Actions -> Variables):
+
+| Variable | Value |
+|---|---|
+| `AWS_REGION` | `ap-southeast-2` |
+| `AWS_ACCOUNT_ID` | `019610086046` |
+| `ECR_REPOSITORY_POLICY` | `shield-mutual/policy-service` |
+| `ECR_REPOSITORY_CLAIM` | `shield-mutual/claim-service` |
+| `ECR_REPOSITORY_IMAGE` | `shield-mutual/image-service` |
+| `ECR_REPOSITORY_ASSESSMENT` | `shield-mutual/damage-assessment-service` |
+| `ECR_REPOSITORY_NOTIFICATION` | `shield-mutual/notification-service` |
+
+The repository variables contain configuration only, not credentials. **No `AWS_ACCESS_KEY_ID` or `AWS_SECRET_ACCESS_KEY` GitHub secrets are used.** The workflow gets short-lived AWS credentials by assuming `arn:aws:iam::019610086046:role/ShieldMutualGitHubActionsRole` through GitHub OIDC. Its trust policy permits only this repository's `main` branch to push to ECR. Pull requests receive no ECR credentials.
+
+**Trivy behavior:** Trivy scans each built container image for HIGH/CRITICAL OS and application-library vulnerabilities, ignoring findings without an available fix. JSON reports are uploaded as per-service Actions artifacts and retained for 30 days. Findings are report-only (`exit-code: 0`) initially so existing ECR publishing is not interrupted by baseline vulnerabilities; scanner execution errors still fail the job. After reviewing and fixing baseline findings, change `exit-code` to `1` to make HIGH/CRITICAL findings block ECR publishing.
 
 - **ECR registry:** `019610086046.dkr.ecr.ap-southeast-2.amazonaws.com`
-- **ECR repositories:** `shield-mutual/policy-service`, `shield-mutual/claim-service`, `shield-mutual/image-service`, `shield-mutual/damage-assessment-service`, `shield-mutual/notification-service`
-- **Authentication:** GitHub Actions assumes `arn:aws:iam::019610086046:role/ShieldMutualGitHubActionsRole` through GitHub OIDC (`token.actions.githubusercontent.com`) — no long-lived AWS access keys are stored in GitHub secrets.
-- **Trust scope:** only the `main` branch of `pasindu18530/shield-mutual-insurance` can assume the ECR push role; pull-request jobs run tests and Trivy only.
 - **ECR image scanning:** scan-on-push remains enabled for all five repositories in addition to the CI Trivy scan.
 - **SonarCloud:** not included in this pipeline; this setup requires no SonarCloud account, project keys, or token.
 
